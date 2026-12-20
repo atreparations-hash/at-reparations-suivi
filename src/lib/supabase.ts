@@ -13,6 +13,8 @@ export type Appareil = {
   statut: string
   date_depot: string
   commentaire: string | null
+  telephone: string | null
+  email: string | null
   created_at: string
   updated_at: string
 }
