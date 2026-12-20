@@ -18,10 +18,13 @@ export default function AdminPage() {
   const [newType, setNewType] = useState("Téléphone");
   const [newModele, setNewModele] = useState("");
   const [newCommentaire, setNewCommentaire] = useState("");
+  const [newTelephone, setNewTelephone] = useState("");
+  const [newEmail, setNewEmail] = useState("");
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editStatut, setEditStatut] = useState("");
   const [editCommentaire, setEditCommentaire] = useState("");
+  const [msg, setMsg] = useState("");
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -29,20 +32,15 @@ export default function AdminPage() {
       setLoading(false);
       if (session) loadAppareils();
     });
-
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session);
       if (session) loadAppareils();
     });
-
     return () => subscription.unsubscribe();
   }, []);
 
   const loadAppareils = async () => {
-    const { data } = await supabase
-      .from("appareils")
-      .select("*")
-      .order("updated_at", { ascending: false });
+    const { data } = await supabase.from("appareils").select("*").order("updated_at", { ascending: false });
     setAppareils(data || []);
   };
 
@@ -61,21 +59,18 @@ export default function AdminPage() {
   const createAppareil = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newNumero.trim()) return;
-
     const numero = newNumero.trim().toUpperCase();
 
-    const { data, error } = await supabase
-      .from("appareils")
-      .insert({
-        numero_suivi: numero,
-        type_appareil: newType,
-        marque_modele: newModele || null,
-        statut: "Déposé",
-        date_depot: new Date().toISOString(),
-        commentaire: newCommentaire || null,
-      })
-      .select()
-      .single();
+    const { data, error } = await supabase.from("appareils").insert({
+      numero_suivi: numero,
+      type_appareil: newType,
+      marque_modele: newModele || null,
+      statut: "Déposé",
+      date_depot: new Date().toISOString(),
+      commentaire: newCommentaire || null,
+      telephone: newTelephone || null,
+      email: newEmail || null,
+    }).select().single();
 
     if (!error && data) {
       await supabase.from("historique_statuts").insert({
@@ -84,27 +79,26 @@ export default function AdminPage() {
         nouveau_statut: "Déposé",
         commentaire: newCommentaire || null,
       });
-
       setNewNumero("");
       setNewModele("");
       setNewCommentaire("");
+      setNewTelephone("");
+      setNewEmail("");
       setShowForm(false);
       loadAppareils();
     } else {
       alert("Erreur : ce numéro existe peut-être déjà");
     }
   };
-    const updateStatut = async (appareil: Appareil) => {
+
+  const updateStatut = async (appareil: Appareil) => {
     if (!editStatut) return;
 
-    const { error } = await supabase
-      .from("appareils")
-      .update({
-        statut: editStatut,
-        commentaire: editCommentaire || appareil.commentaire,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", appareil.id);
+    const { error } = await supabase.from("appareils").update({
+      statut: editStatut,
+      commentaire: editCommentaire || appareil.commentaire,
+      updated_at: new Date().toISOString(),
+    }).eq("id", appareil.id);
 
     if (!error) {
       await supabase.from("historique_statuts").insert({
@@ -113,18 +107,40 @@ export default function AdminPage() {
         nouveau_statut: editStatut,
         commentaire: editCommentaire || null,
       });
+
+      if (editStatut === "Prêt à récupérer" && appareil.email) {
+        try {
+          await fetch("/api/send-email", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: appareil.email,
+              numero: appareil.numero_suivi,
+              type: appareil.type_appareil,
+              modele: appareil.marque_modele,
+            }),
+          });
+          setMsg("Email envoyé au client");
+        } catch {
+          setMsg("Statut mis à jour (email non envoyé)");
+        }
+      }
+
       setEditingId(null);
       loadAppareils();
+      setTimeout(() => setMsg(""), 4000);
     }
   };
 
+  const copySms = (app: Appareil) => {
+    const texte = `AT Réparations : votre appareil (${app.numero_suivi}) est prêt à être récupéré. À bientôt ! 06 14 02 44 83`;
+    navigator.clipboard.writeText(texte);
+    setMsg("SMS copié – collez-le dans vos Messages");
+    setTimeout(() => setMsg(""), 4000);
+  };
+
   const formatDate = (d: string) =>
-    new Date(d).toLocaleDateString("fr-FR", {
-      day: "2-digit",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 
   if (loading) {
     return (
@@ -171,7 +187,7 @@ export default function AdminPage() {
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
           <div className="relative w-10 h-10 rounded-full overflow-hidden border border-lime-500/40">
-            <Image src="/logo-at.png" alt="Logo" fill className="object-cover" />
+            <Image src="https://raw.githubusercontent.com/atreparations-hash/at-reparations-suivi/main/DDC92220-FBEF-4A89-A443-B2DE2321F1C1.png" alt="Logo" fill className="object-cover" />
           </div>
           <div>
             <p className="font-semibold text-sm">AT Réparations</p>
@@ -180,6 +196,12 @@ export default function AdminPage() {
         </div>
         <button onClick={handleLogout} className="text-sm text-neutral-400 hover:text-white transition">Déconnexion</button>
       </div>
+
+      {msg && (
+        <div className="mb-4 px-4 py-3 bg-lime-500/20 border border-lime-500/40 rounded-xl text-lime-400 text-sm text-center">
+          {msg}
+        </div>
+      )}
 
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-semibold">Appareils en cours</h2>
@@ -211,49 +233,12 @@ export default function AdminPage() {
             <input value={newModele} onChange={(e) => setNewModele(e.target.value)} placeholder="iPhone 13, PS5..." className="w-full mt-1 px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-sm" />
           </div>
           <div>
-            <label className="text-xs text-neutral-400">Commentaire</label>
-            <input value={newCommentaire} onChange={(e) => setNewCommentaire(e.target.value)} placeholder="Écran cassé..." className="w-full mt-1 px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-sm" />
+            <label className="text-xs text-neutral-400">Téléphone client</label>
+            <input value={newTelephone} onChange={(e) => setNewTelephone(e.target.value)} placeholder="06 12 34 56 78" className="w-full mt-1 px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-sm" />
           </div>
-          <button type="submit" className="w-full py-2.5 bg-lime-500 hover:bg-lime-400 text-black font-semibold rounded-xl text-sm">Créer le dossier</button>
-        </form>
-      )}
-
-      <div className="space-y-3">
-        {appareils.length === 0 && (
-          <p className="text-center text-neutral-500 py-10">Aucun appareil pour le moment</p>
-        )}
-        {appareils.map((app) => (
-          <div key={app.id} className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="font-mono font-semibold text-lime-400">{app.numero_suivi}</p>
-                <p className="text-sm text-neutral-300 mt-0.5">
-                  {app.type_appareil}{app.marque_modele ? ` · ${app.marque_modele}` : ""}
-                </p>
-                <p className="text-xs text-neutral-500 mt-1">Déposé le {formatDate(app.date_depot)}</p>
-              </div>
-              <span className="text-xs px-2.5 py-1 rounded-full bg-neutral-800 text-neutral-300 whitespace-nowrap">{app.statut}</span>
-            </div>
-            {app.commentaire && <p className="text-xs text-neutral-400 mt-2 italic">{app.commentaire}</p>}
-            {editingId === app.id ? (
-              <div className="mt-3 pt-3 border-t border-neutral-800 space-y-2">
-                <select value={editStatut} onChange={(e) => setEditStatut(e.target.value)} className="w-full px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-sm">
-                  {STATUTS.map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
-                <input value={editCommentaire} onChange={(e) => setEditCommentaire(e.target.value)} placeholder="Note (optionnel)" className="w-full px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-sm" />
-                <div className="flex gap-2">
-                  <button onClick={() => updateStatut(app)} className="flex-1 py-2 bg-lime-500 text-black text-sm font-semibold rounded-lg">Enregistrer</button>
-                  <button onClick={() => setEditingId(null)} className="px-4 py-2 bg-neutral-800 text-sm rounded-lg">Annuler</button>
-                </div>
-              </div>
-            ) : (
-              <button onClick={() => { setEditingId(app.id); setEditStatut(app.statut); setEditCommentaire(app.commentaire || ""); }} className="mt-3 text-xs text-lime-500 hover:text-lime-400 font-medium">
-                Modifier le statut →
-              </button>
-            )}
+          <div>
+            <label className="text-xs text-neutral-400">Email client</label>
+            <input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="client@email.com" className="w-full mt-1 px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-sm" />
           </div>
-        ))}
-      </div>
-    </main>
-  );
-}
+          <div>
+            <label className="text-xs
